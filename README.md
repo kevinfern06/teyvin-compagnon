@@ -27,6 +27,19 @@ Instructions are on the [Teyvin website](https://teyvin.app/en/companion).
 The `teyvin` folder contains the relay, the window and a script that applies them to an Irminsul source tree.
 Releases are built from that tree with Irminsul's own build setup.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org) (application in progress: current releases are not signed yet).
+
+- Committers and reviewers: [kevinfern06](https://github.com/kevinfern06)
+- Approvers: [kevinfern06](https://github.com/kevinfern06)
+
+Privacy policy: this program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. Its only connection to the Internet checks the
+GitHub releases of this repository for a new version; the account data stays on the computer and is only served
+to the Teyvin website on `127.0.0.1`.
+
 ## Thanks
 
 Teyvin Companion is built entirely on [Irminsul](https://github.com/konkers/irminsul) by Konkers and on the
