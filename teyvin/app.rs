@@ -53,7 +53,7 @@ struct Texts {
     login_read: &'static str,
     with_wishes: &'static str,
     chars_inventory: &'static str,
-    after_farm: &'static str,
+    follows_game: &'static str,
     capture_stopped: &'static str,
     capture_stopped_hint: &'static str,
     start_capture: &'static str,
@@ -104,7 +104,7 @@ const FR: Texts = Texts {
     login_read: "connexion lue",
     with_wishes: "vœux compris",
     chars_inventory: "persos et inventaire",
-    after_farm: "après un farm : reconnecte-toi",
+    follows_game: "suit ta partie",
     capture_stopped: "Capture arrêtée",
     capture_stopped_hint: "Relance la capture pour que le compagnon lise ton compte.",
     start_capture: "Démarrer la capture",
@@ -118,7 +118,7 @@ const FR: Texts = Texts {
     updating: "Teyvin se met à jour",
     read_hint: "Sa page ouverte reçoit ton compte dans quelques secondes. Rien à actualiser.",
     all_done: "Tout est à jour",
-    all_done_hint: "Le compte est lu à la connexion : après un farm, reconnecte-toi pour actualiser Teyvin.",
+    all_done_hint: "Teyvin suit ta partie : objets, niveaux et aptitudes arrivent en quelques secondes.",
     open_teyvin: "Ouvrir Teyvin",
     minimize: "Réduire",
     logs: "Journaux",
@@ -154,7 +154,7 @@ const EN: Texts = Texts {
     login_read: "login read",
     with_wishes: "wishes included",
     chars_inventory: "characters and inventory",
-    after_farm: "after farming: log in again",
+    follows_game: "follows your game",
     capture_stopped: "Capture stopped",
     capture_stopped_hint: "Start the capture again so the companion can read your account.",
     start_capture: "Start capture",
@@ -168,7 +168,7 @@ const EN: Texts = Texts {
     updating: "Teyvin is updating",
     read_hint: "Its open page receives your account within seconds. No need to refresh.",
     all_done: "All up to date",
-    all_done_hint: "Your account is read when you log in: after farming, log in again to refresh Teyvin.",
+    all_done_hint: "Teyvin follows your game: items, levels and talents arrive within seconds.",
     open_teyvin: "Open Teyvin",
     minimize: "Minimize",
     logs: "Logs",
@@ -508,9 +508,9 @@ fn main_view(capturing: bool, game: bool, read: bool, teyvin: bool, site_open: b
         steps[2] = (if read { Step::Done } else { Step::Current }, t.step_read, detail.into());
     }
     if read {
-        // Rappel utile plutôt qu'une heure : le compte n'est lu qu'à la connexion au jeu
+        // Rappel utile plutôt qu'une heure : le compte est lu à la connexion, puis suivi en direct
         steps[3] = if teyvin {
-            (Step::Done, t.step_teyvin, t.after_farm.into())
+            (Step::Done, t.step_teyvin, t.follows_game.into())
         } else if site_open {
             (Step::Current, t.step_teyvin, t.teyvin_soon.into())
         } else {

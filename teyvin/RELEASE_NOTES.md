@@ -4,8 +4,10 @@ Instructions are on [teyvin.app](https://teyvin.app/en/companion).
 
 ## Changes
 
-- New Teyvin cat logo in the window.
-- The “Open Teyvin” button opens the site again, instead of a Documents folder window.
+- Teyvin now follows your game live: items gained or spent, character levels, ascensions and talents reach Teyvin
+  within seconds, without logging in again.
+- The companion keeps reading your account after many logins in the same game session (it used to stop after a few).
+- Based on Irminsul 0.2.3.
 
 ## Credits
 

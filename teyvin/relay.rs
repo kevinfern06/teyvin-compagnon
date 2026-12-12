@@ -42,6 +42,10 @@ static SYNCED_AT: Mutex<Option<u128>> = Mutex::new(None);
 static SITE_SEEN_AT: Mutex<Option<u128>> = Mutex::new(None);
 /// Une page de Teyvin ouverte passe toutes les 5 s ; le navigateur ralentit un onglet en arrière-plan.
 const SITE_OPEN_MS: u128 = 3 * 60_000;
+/// Dernier message du jeu déchiffré (millisecondes depuis l'époque Unix). En partie, le jeu en envoie toutes les
+/// quelques secondes (relevé le 12/12/2026) : sans rien depuis une minute, le jeu est fermé ou déconnecté.
+static HEARD_AT: Mutex<Option<u128>> = Mutex::new(None);
+const GAME_SILENT_MS: u128 = 60_000;
 static WISH: OnceLock<watch::Receiver<Option<String>>> = OnceLock::new();
 
 /// Réglages d'export par défaut d'Irminsul, repris tels quels (ils suivent ses mises à jour).
@@ -77,6 +81,19 @@ pub fn site_open() -> bool {
 /// Lien de l'historique de vœux trouvé ?
 pub fn has_wish_url() -> bool {
     wish_url().is_some()
+}
+
+/// Le jeu vient d'envoyer des messages lisibles (appelé à chaque paquet déchiffré).
+pub fn heard() {
+    if let Ok(mut h) = HEARD_AT.lock() {
+        *h = Some(now_ms());
+    }
+}
+
+/// En direct : le compte a été lu à la connexion, et le jeu parle encore. Les objets gagnés, dépensés ou retirés
+/// arrivent alors dans l'export au fil de la partie (voir packet_match.rs).
+fn live(exported: bool, heard_at: Option<u128>, now: u128) -> bool {
+    exported && heard_at.is_some_and(|t| now.saturating_sub(t) < GAME_SILENT_MS)
 }
 
 /// Enregistre le dernier export GOOD (appelé à chaque nouvelle donnée du jeu).
@@ -221,6 +238,7 @@ fn handle(mut stream: TcpStream) -> anyhow::Result<()> {
                 "version": env!("CARGO_PKG_VERSION"),
                 "goodUpdatedAt": good,
                 "wish": wish,
+                "live": live(good.is_some(), HEARD_AT.lock().ok().and_then(|h| *h), now_ms()),
             });
             respond(&mut stream, 200, allowed, "application/json", &body.to_string())
         }
@@ -359,6 +377,15 @@ pub fn open_site(url: &str) {
 #[cfg(test)]
 mod teyvin_tests {
     use super::*;
+
+    #[test]
+    fn live_while_the_game_talks() {
+        let now = 1_797_078_000_000;
+        assert!(live(true, Some(now - 5_000), now), "compte lu, jeu entendu il y a 5 s");
+        assert!(!live(false, Some(now - 5_000), now), "jeu entendu, mais compte pas encore lu : reconnexion à faire");
+        assert!(!live(true, Some(now - GAME_SILENT_MS), now), "plus rien depuis une minute : jeu fermé");
+        assert!(!live(true, None, now));
+    }
 
     #[test]
     fn waits_for_the_port_to_be_free() {

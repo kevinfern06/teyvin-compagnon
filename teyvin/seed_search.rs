@@ -3,6 +3,11 @@
 //! La clé dépend d'une graine tirée d'un générateur que le jeu initialise avec l'heure, une seule fois, à sa première
 //! connexion. Le moteur retient cette heure pour les reconnexions suivantes : s'il n'a pas vu la première connexion,
 //! il cherche autour de l'heure de la reconnexion et ne trouve rien. On cherche donc depuis le lancement du jeu.
+//!
+//! Chaque connexion tire la graine suivante du même générateur, et le moteur n'essaie que les 5 premières : après
+//! plusieurs reconnexions dans la même partie (12/12/2026 : 8 connexions depuis le lancement), il perd la clé. On
+//! repart alors de l'heure déjà trouvée, plus loin dans le générateur. Sans heure connue, la recherche couvre les 20
+//! minutes qui suivent le lancement du jeu : avec 64 connexions à essayer, 10 minutes sans résultat prennent 11 s.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -12,13 +17,21 @@ use rand_mt::Mt64;
 use crate::crypto::new_key_from_seed;
 use crate::cs_rand::Random;
 
-/// Connexions déjà faites par le jeu depuis son lancement, au plus.
-const DEPTH: usize = 8;
+/// Connexions faites par le jeu depuis son lancement, au plus.
+const DEPTH: usize = 64;
 /// Taille des lots de millisecondes distribués aux fils.
 const CHUNK: i64 = 16_384;
 
+/// Ce qu'une recherche a trouvé : l'heure d'initialisation du générateur (en ms), le rang de la connexion depuis le
+/// lancement du jeu (0 pour la première) et la clé.
+pub struct Found {
+    pub time: u64,
+    pub login: usize,
+    pub key: Vec<u8>,
+}
+
 /// Heure d'initialisation (en ms, de `from_ms` à `to_ms`) et clé qui déchiffre `data`, s'il y en a une.
-pub fn search(from_ms: i64, to_ms: i64, server_seeds: &[u64], data: &[u8]) -> Option<(u64, Vec<u8>)> {
+pub fn search(from_ms: i64, to_ms: i64, server_seeds: &[u64], data: &[u8]) -> Option<Found> {
     if data.len() < 4 {
         return None;
     }
@@ -36,8 +49,8 @@ pub fn search(from_ms: i64, to_ms: i64, server_seeds: &[u64], data: &[u8]) -> Op
                         return;
                     }
                     for time in start..(start + CHUNK).min(to_ms + 1) {
-                        if let Some(key) = try_time(time, server_seeds, data) {
-                            *result.lock().unwrap() = Some((time as u64, key));
+                        if let Some((login, key)) = try_time(time, server_seeds, data) {
+                            *result.lock().unwrap() = Some(Found { time: time as u64, login, key });
                             found.store(true, Ordering::Relaxed);
                             return;
                         }
@@ -50,9 +63,9 @@ pub fn search(from_ms: i64, to_ms: i64, server_seeds: &[u64], data: &[u8]) -> Op
     result.into_inner().unwrap()
 }
 
-fn try_time(time: i64, server_seeds: &[u64], data: &[u8]) -> Option<Vec<u8>> {
+fn try_time(time: i64, server_seeds: &[u64], data: &[u8]) -> Option<(usize, Vec<u8>)> {
     let mut generator = Random::seeded(time as i32);
-    for _ in 0..DEPTH {
+    for login in 0..DEPTH {
         let client_seed = generator.next_safe_uint64();
         for server_seed in server_seeds {
             let seed = client_seed ^ server_seed;
@@ -61,7 +74,7 @@ fn try_time(time: i64, server_seeds: &[u64], data: &[u8]) -> Option<Vec<u8>> {
                 let key = new_key_from_seed(seed);
                 let at = |i: usize| data[i] ^ key[i % key.len()];
                 if at(data.len() - 2) == 0x89 && at(data.len() - 1) == 0xAB {
-                    return Some(key);
+                    return Some((login, key));
                 }
             }
         }
@@ -98,9 +111,21 @@ mod teyvin_tests {
         let started = 1_793_000_000_000i64;
         let time = started + 95_123;
         let data = packet(time, 42, 2);
-        let (found, key) = search(started, started + 3_600_000, &[7, 42], &data).unwrap();
-        assert_eq!(found as i64, time);
-        assert_eq!(data[0] ^ key[0], 0x45);
+        let found = search(started, started + 3_600_000, &[7, 42], &data).unwrap();
+        assert_eq!((found.time as i64, found.login), (time, 2));
+        assert_eq!(data[0] ^ found.key[0], 0x45);
+    }
+
+    #[test]
+    fn follows_many_logins_from_a_known_time() {
+        // Relevé du 12/12/2026 : clé perdue à la 8e connexion de la même partie
+        let time = 1_797_076_745_000i64;
+        for login in [5, 8, 30, 63] {
+            let found = search(time, time, &[42], &packet(time, 42, login)).unwrap();
+            assert_eq!((found.time as i64, found.login), (time, login));
+        }
+        assert!(search(time, time, &[42], &packet(time, 42, 64)).is_none(), "au-delà, on s'arrête");
+        assert!(search(time, time, &[42], &packet(time + 1, 42, 3)).is_none(), "autre partie");
     }
 
     #[test]

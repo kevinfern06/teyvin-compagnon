@@ -91,6 +91,113 @@ def main() -> None:
 """
         + anchor,
     )
+    # 2 bis. Compte à jour en continu : objets gagnés, changés ou retirés en cours de partie (voir teyvin/packet_match.rs),
+    # fusionnés dans l'inventaire de la connexion ; un nouvel inventaire complet remplace toujours tout
+    anchor = "    pub fn process_items(&mut self, items: &[Item]) {\n"
+    edit(
+        src / "player_data.rs",
+        anchor,
+        f"""    {MARK}
+    pub fn merge_items(&mut self, items: &[Item]) {{
+        for item in items {{
+            match self.items.iter_mut().find(|i| i.guid == item.guid) {{
+                Some(old) => *old = item.clone(),
+                None => self.items.push(item.clone()),
+            }}
+        }}
+    }}
+
+    pub fn remove_items(&mut self, guids: &[u64]) {{
+        self.items.retain(|i| !guids.contains(&i.guid));
+    }}
+
+    pub fn has_item(&self, guid: u64) -> bool {{
+        self.items.iter().any(|i| i.guid == guid)
+    }}
+
+"""
+        + anchor,
+    )
+    # 2 ter. Persos à jour en continu : niveau, élévation et aptitudes (voir teyvin/packet_match.rs). L'export ne lit
+    # que la valeur `val` des propriétés et les niveaux de `skill_level_map`.
+    anchor = "    pub fn process_characters(&mut self, avatars: &[AvatarInfo]) {\n"
+    edit(
+        src / "player_data.rs",
+        anchor,
+        f"""    {MARK}
+    pub fn has_avatar(&self, guid: u64) -> bool {{
+        self.characters.iter().any(|c| c.guid == guid)
+    }}
+
+    pub fn avatar_skills(&self, guid: u64) -> Option<HashMap<u32, u32>> {{
+        self.characters.iter().find(|c| c.guid == guid).map(|c| c.skill_level_map.clone())
+    }}
+
+    pub fn set_avatar_props(&mut self, guid: u64, props: &[(u32, i64)]) {{
+        if let Some(c) = self.characters.iter_mut().find(|c| c.guid == guid) {{
+            for &(key, value) in props {{
+                let prop = c.prop_map.entry(key).or_default();
+                prop.type_ = key;
+                prop.val = value;
+            }}
+        }}
+    }}
+
+    pub fn set_avatar_skill(&mut self, guid: u64, skill: u32, level: u32) {{
+        if let Some(c) = self.characters.iter_mut().find(|c| c.guid == guid) {{
+            c.skill_level_map.insert(skill, level);
+        }}
+    }}
+
+"""
+        + anchor,
+    )
+
+    # Le jeu parle : le relais dit « en direct » à Teyvin tant que le compte est lu et que le jeu envoie des messages
+    anchor = "        let log_packets = *self.log_packet_rx.borrow_and_update();\n"
+    # Seulement quand des messages ont été lus : clé perdue, le moteur renvoie une liste vide
+    edit(
+        src / "monitor.rs",
+        anchor,
+        f"        if !commands.is_empty() {{ {MARK}\n            crate::relay::heard();\n        }}\n" + anchor,
+    )
+    anchor = "            } else if let Some(achievements) = matches_achievement_packet(&command) {\n"
+    edit(
+        src / "monitor.rs",
+        anchor,
+        f"""            }} else if let Some(items) = auto_artifactarium::matches_item_change_packet(&command) {{ {MARK}
+                self.player_data.merge_items(&items);
+                updated.items_updated = Some(Instant::now());
+                has_new_data = true;
+            }} else if let Some(guids) =
+                auto_artifactarium::matches_item_delete_packet(&command, |g| self.player_data.has_item(g))
+            {{
+                self.player_data.remove_items(&guids);
+                updated.items_updated = Some(Instant::now());
+                has_new_data = true;
+"""
+        + anchor,
+    )
+    # Avant la branche des objets changés : chaque ajout garde son ancre intacte, le script se relance sans doublon
+    anchor = f"            }} else if let Some(items) = auto_artifactarium::matches_item_change_packet(&command) {{ {MARK}\n"
+    edit(
+        src / "monitor.rs",
+        anchor,
+        f"""            }} else if let Some((guid, props)) = {MARK}
+                auto_artifactarium::matches_avatar_prop_packet(&command, |g| self.player_data.has_avatar(g))
+            {{
+                self.player_data.set_avatar_props(guid, &props);
+                updated.characters_updated = Some(Instant::now());
+                has_new_data = true;
+            }} else if let Some((guid, skill, level)) =
+                auto_artifactarium::matches_avatar_skill_packet(&command, |g| self.player_data.avatar_skills(g))
+            {{
+                self.player_data.set_avatar_skill(guid, skill, level);
+                updated.characters_updated = Some(Instant::now());
+                has_new_data = true;
+"""
+        + anchor,
+    )
 
     # 3. Mises à jour : un clic du joueur, téléchargement vérifié, le nouveau fichier prend la place de l'ancien
     shutil.copy(HERE / "update.rs", src / "update.rs")
@@ -182,6 +289,43 @@ const TEYVIN_MANIFEST: &str = r#"<assembly xmlns="urn:schemas-microsoft-com:asm.
         "    return matches_avatars_all_data_notify(&game_command.proto_data);\n",
         f"    packet_match::avatars(game_command.command_id, &game_command.proto_data) {MARK}\n",
     )
+    anchor = "pub fn matches_avatar_packet(game_command: &GameCommand) -> Option<Vec<r#gen::protos::AvatarInfo>> {\n"
+    edit(
+        lib,
+        anchor,
+        f"""/// Objets gagnés ou changés en cours de partie (voir packet_match.rs). {MARK}
+pub fn matches_item_change_packet(game_command: &GameCommand) -> Option<Vec<r#gen::protos::Item>> {{
+    packet_match::item_changes(game_command.command_id, &game_command.proto_data)
+}}
+
+/// Objets retirés en cours de partie : leurs guid, s'ils sont tous connus (`exists`). {MARK}
+pub fn matches_item_delete_packet(game_command: &GameCommand, exists: impl Fn(u64) -> bool) -> Option<Vec<u64>> {{
+    packet_match::item_deletions(game_command.command_id, &game_command.proto_data, exists)
+}}
+
+"""
+        + anchor,
+    )
+    anchor = f"/// Objets gagnés ou changés en cours de partie (voir packet_match.rs). {MARK}\n"
+    edit(
+        lib,
+        anchor,
+        f"""/// Niveau ou élévation d'un perso en cours de partie : son guid et ses nouvelles propriétés. {MARK}
+pub fn matches_avatar_prop_packet(game_command: &GameCommand, exists: impl Fn(u64) -> bool) -> Option<(u64, Vec<(u32, i64)>)> {{
+    packet_match::avatar_prop_changes(game_command.command_id, &game_command.proto_data, exists)
+}}
+
+/// Aptitude montée en cours de partie : le perso, l'aptitude, son nouveau niveau. {MARK}
+pub fn matches_avatar_skill_packet(
+    game_command: &GameCommand,
+    skills: impl Fn(u64) -> Option<std::collections::HashMap<u32, u32>>,
+) -> Option<(u64, u32, u32)> {{
+    packet_match::avatar_skill_change(game_command.command_id, &game_command.proto_data, skills)
+}}
+
+"""
+        + anchor,
+    )
     edit(
         lib,
         "    possible_seeds: Vec<u64>,\n}\n",
@@ -195,23 +339,34 @@ const TEYVIN_MANIFEST: &str = r#"<assembly xmlns="urn:schemas-microsoft-com:asm.
         self.game_started_ms = started;
     }}
 
-    /// Dernier recours quand le moteur n'a pas vu la première connexion du jeu ; une seule fois par connexion. {MARK}
+    /// Dernier recours quand le moteur ne retrouve pas la clé ; une seule fois par connexion. Il n'essaie que les 5
+    /// premières connexions de la partie : on continue depuis l'heure déjà trouvée, sinon on cherche depuis le
+    /// lancement du jeu (compagnon ouvert après lui). {MARK}
     fn search_client_seed(&mut self, data: &[u8]) -> bool {{
-        let (Some(started), None, false) = (self.game_started_ms, self.client_seed, self.seed_searched) else {{
+        if self.seed_searched {{
             return false;
-        }};
+        }}
         self.seed_searched = true;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64);
-        let from = (started as i64 - 5_000).max(now - 24 * 3_600_000);
-        let Some((client_seed, key)) = seed_search::search(from, now, &self.possible_seeds, data) else {{
-            warn!("Client seed not found since game start");
+        let known = self
+            .client_seed
+            .and_then(|time| seed_search::search(time as i64, time as i64, &self.possible_seeds, data));
+        let found = known.or_else(|| {{
+            let started = self.game_started_ms?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            // Le jeu tire sa graine à sa première connexion, peu après son lancement : 20 minutes suffisent, et une
+            // recherche sans résultat sur cette durée prend déjà une vingtaine de secondes
+            let (from, to) = (started as i64 - 5_000, now.min(started as i64 + 20 * 60_000));
+            seed_search::search(from, to, &self.possible_seeds, data)
+        }});
+        let Some(found) = found else {{
+            warn!("Teyvin : clé introuvable depuis le lancement du jeu");
             return false;
         }};
-        info!("Client seed found since game start");
-        self.client_seed = Some(client_seed);
-        self.key = Some(Key::Session(key));
+        warn!("Teyvin : clé retrouvée, connexion n° {{}} de la partie", found.login + 1);
+        self.client_seed = Some(found.time);
+        self.key = Some(Key::Session(found.key));
         true
     }}
 
