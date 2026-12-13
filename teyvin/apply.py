@@ -3,8 +3,8 @@
 Usage : python teyvin/apply.py <dossier irminsul> --version 0.2.2-teyvin.1 --repo propriétaire/teyvin-compagnon
 
 Le moteur d'Irminsul (lecture du jeu) reste intact, sauf la recherche de clé pour un jeu déjà lancé
-(teyvin/seed_search.rs) et la reconnaissance des paquets du compte à chaque version (teyvin/packet_match.rs), dans une
-copie du moteur de capture. On ajoute le relais (src/relay.rs), on
+(teyvin/seed_search.rs), la reconnaissance des paquets du compte à chaque version (teyvin/packet_match.rs) et la remise
+en ordre des messages, qui saute un segment manqué par la capture (teyvin/kcp.rs), dans une copie du moteur de capture. On ajoute le relais (src/relay.rs), on
 remplace l'écran (src/app.rs, aux couleurs de Teyvin) et les mises à jour (src/update.rs), et on modifie quelques lignes ailleurs. Chaque point
 d'ancrage doit apparaître exactement une fois ; sinon le script s'arrête avec un message clair (le code
 d'Irminsul a changé : à corriger à la main).
@@ -155,11 +155,13 @@ def main() -> None:
 
     # Le jeu parle : le relais dit « en direct » à Teyvin tant que le compte est lu et que le jeu envoie des messages
     anchor = "        let log_packets = *self.log_packet_rx.borrow_and_update();\n"
-    # Seulement quand des messages ont été lus : clé perdue, le moteur renvoie une liste vide
+    # Seulement quand le serveur a envoyé des messages lisibles : clé perdue, le moteur renvoie une liste vide ; et les
+    # messages envoyés par le jeu ne disent pas que le compte suit (voir teyvin/kcp.rs)
     edit(
         src / "monitor.rs",
         anchor,
-        f"        if !commands.is_empty() {{ {MARK}\n            crate::relay::heard();\n        }}\n" + anchor,
+        f"        if auto_artifactarium::server_spoke_since_last_call() {{ {MARK}\n"
+        "            crate::relay::heard();\n        }\n" + anchor,
     )
     anchor = "            } else if let Some(achievements) = matches_achievement_packet(&command) {\n"
     edit(
@@ -273,7 +275,34 @@ const TEYVIN_MANIFEST: &str = r#"<assembly xmlns="urn:schemas-microsoft-com:asm.
         subprocess.run(["git", "-C", str(engine), "checkout", "--quiet", found[2]], check=True)
     shutil.copy(HERE / "seed_search.rs", engine / "src" / "seed_search.rs")
     shutil.copy(HERE / "packet_match.rs", engine / "src" / "packet_match.rs")
+    # Remise en ordre des messages qui ne reste pas bloquée sur un segment que la capture a manqué (voir teyvin/kcp.rs)
+    shutil.copy(HERE / "kcp.rs", engine / "src" / "kcp.rs")
     lib = engine / "src" / "lib.rs"
+    # « En direct » seulement si le serveur parle : les messages envoyés par le jeu passaient encore quand ceux du
+    # serveur ne se lisaient plus, et Teyvin affichait « en direct » sur un compte figé
+    edit(
+        lib,
+        "            let commands = kcp\n",
+        f"            let commands: Vec<GameCommand> = kcp {MARK}\n",
+    )
+    edit(
+        lib,
+        "                .collect();\n\n            return Some(commands);\n",
+        "                .collect();\n\n"
+        f"            if direction == PacketDirection::Received && !commands.is_empty() {{ {MARK}\n"
+        "                packet_match::server_spoke();\n            }\n"
+        "            return Some(commands);\n",
+    )
+    edit(
+        lib,
+        "pub fn matches_avatar_packet(game_command: &GameCommand)",
+        f"""/// Le serveur a envoyé des messages lisibles depuis le dernier appel. {MARK}
+pub fn server_spoke_since_last_call() -> bool {{
+    packet_match::take_server_spoke()
+}}
+
+pub fn matches_avatar_packet(game_command: &GameCommand)""",
+    )
     edit(lib, "mod unk_util;\n", f"mod unk_util;\nmod packet_match; {MARK}\nmod seed_search; {MARK}\n")
     # 3 sexies. Nouvelle version du jeu : le moteur a en dur les numéros des paquets du compte, qui changent à chaque
     # version. On les reconnaît à leur forme : voir teyvin/packet_match.rs

@@ -4,9 +4,9 @@ Instructions are on [teyvin.app](https://teyvin.app/en/companion).
 
 ## Changes
 
-- Teyvin now follows your game live: items gained or spent, character levels, ascensions and talents reach Teyvin
-  within seconds, without logging in again.
-- The companion keeps reading your account after many logins in the same game session (it used to stop after a few).
+- Live tracking no longer freezes during long sessions: when the capture missed a single network packet, item counts
+  stopped updating until you logged in again, while Teyvin still showed "Live".
+- "Live" now only lights up while the game server's messages are actually being read.
 - Based on Irminsul 0.2.3.
 
 ## Credits

@@ -12,7 +12,7 @@
 //! (le perso, l'aptitude et son nouveau niveau). Relevé avec Illuga le 12/12/2026.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use protobuf::Message;
 use protobuf::UnknownValueRef::{LengthDelimited, Varint};
@@ -32,6 +32,16 @@ static AVATARS_ID: AtomicU16 = AtomicU16::new(0);
 /// Le compte dont on suit l'inventaire : les 32 bits hauts des guid de ses objets (son UID), relevés sur l'inventaire
 /// complet. Les petits messages ne sont lus qu'ensuite, et seulement pour des objets de ce compte.
 static OWNER: AtomicU32 = AtomicU32::new(0);
+/// Le serveur a envoyé des messages lisibles depuis la dernière question du compagnon (son voyant « en direct »).
+static SERVER_SPOKE: AtomicBool = AtomicBool::new(false);
+
+pub fn server_spoke() {
+    SERVER_SPOKE.store(true, Ordering::Relaxed);
+}
+
+pub fn take_server_spoke() -> bool {
+    SERVER_SPOKE.swap(false, Ordering::Relaxed)
+}
 
 /// La plus longue liste d'éléments valides d'un message dont on ignore les numéros de champ.
 /// Une liste dont plus d'un élément sur dix n'est pas valide est un autre type de données.
