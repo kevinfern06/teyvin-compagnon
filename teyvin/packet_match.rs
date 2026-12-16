@@ -46,6 +46,15 @@ pub fn take_server_spoke() -> bool {
 /// La plus longue liste d'éléments valides d'un message dont on ignore les numéros de champ.
 /// Une liste dont plus d'un élément sur dix n'est pas valide est un autre type de données.
 fn longest_list<T: Message>(data: &[u8], valid: impl Fn(&T) -> bool) -> Vec<T> {
+    longest_matching_list(data, valid, |_| true)
+}
+
+// Classer les listes selon les entrées utilisables après validation de leur structure.
+fn longest_matching_list<T: Message>(
+    data: &[u8],
+    valid: impl Fn(&T) -> bool,
+    keep: impl Fn(&T) -> bool,
+) -> Vec<T> {
     let Ok(message) = Unk::parse_from_bytes(data) else {
         return Vec::new();
     };
@@ -65,7 +74,10 @@ fn longest_list<T: Message>(data: &[u8], valid: impl Fn(&T) -> bool) -> Vec<T> {
     fields
         .into_values()
         .filter(|(total, found)| found.len() * 10 >= total * 9)
-        .map(|(_, found)| found)
+        .map(|(_, mut found)| {
+            found.retain(&keep);
+            found
+        })
         .max_by_key(Vec::len)
         .unwrap_or_default()
 }
@@ -155,9 +167,10 @@ fn changes(id: u16, data: &[u8], full: u16, mine: u32) -> Option<Vec<Item>> {
     if full == 0 || mine == 0 || id == full {
         return None;
     }
-    let list = longest_list(data, |item: &Item| {
-        valid_item(item)
-            && item.item_id >= 10_000
+    // Le seuil de 90 % porte sur la structure des objets. Une entrée de scène ou
+    // d'un autre compte ne doit pas faire perdre les matériaux valides du même lot.
+    let list = longest_matching_list(data, valid_item, |item| {
+        item.item_id >= 10_000
             && !(10_000_000..11_000_000).contains(&item.item_id)
             && owner(item.guid) == mine
     });
@@ -440,6 +453,46 @@ mod teyvin_tests {
         assert!(changes(7608, &data, 0, MINE).is_none(), "pas avant l'inventaire de départ");
         assert!(changes(FULL, &data, FULL, MINE).is_none(), "l'inventaire complet se lit à part");
         assert!(changes(7608, &data, FULL, 9).is_none(), "objet d'un autre compte");
+    }
+
+    #[test]
+    fn keeps_crystals_from_a_mixed_collection() {
+        let mut crystal = item(112_147);
+        let mut foreign = item(112_147);
+        foreign.guid = 7 << 32 | 112_147;
+        foreign.mut_material().count = 999;
+        let mut stock = 39;
+        for total in [40, 75, 75, 58] {
+            crystal.mut_material().count = total;
+            let data = packet(1, &[item(4), crystal.clone(), foreign.clone()]);
+            if let Some(batch) = changes(7608, &data, FULL, MINE) {
+                assert_eq!(batch.len(), 1);
+                assert_eq!(batch[0].guid, crystal.guid);
+                stock = batch[0].material().count;
+            }
+            assert_eq!(stock, total);
+        }
+        let other = packet(1, &[item(4), foreign]);
+        assert!(changes(7608, &other, FULL, MINE).is_none());
+    }
+
+    #[test]
+    fn keeps_all_three_rarities_and_flowers_when_another_list_is_longer() {
+        let ids = [112_146, 112_147, 112_148, 100_012];
+        let counts = [84, 21, 100, 8];
+        let mut batch = vec![item(4)];
+        for (id, count) in ids.into_iter().zip(counts) {
+            let mut entry = item(id);
+            entry.mut_material().count = count;
+            batch.push(entry);
+        }
+        let mut data = packet(1, &batch);
+        data.extend(packet(2, &vec![item(4); 6]));
+        let result = changes(7608, &data, FULL, MINE).unwrap();
+        assert_eq!(result.len(), ids.len());
+        for (entry, (id, count)) in result.iter().zip(ids.into_iter().zip(counts)) {
+            assert_eq!((entry.item_id, entry.material().count), (id, count));
+        }
     }
 
     #[test]
